@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">FireKey TV</string>
+    <string name="accessibility_service_label">FireKey TV KeyMapper Engine</string>
+    <string name="accessibility_service_description">Maps TV remote, keyboard, mouse, and gamepad buttons into game touch controls when playing sideloaded games like Free Fire on Android TV.</string>
+    <string name="hero_title">FIREKEY TV</string>
+    <string name="hero_subtitle">PC-Style Keymapping for Android TV &amp; Google TV</string>
+    <string name="add_game">Add Game</string>
+    <string name="launch_and_play">Play with Keymap</string>
+    <string name="edit_keymap">Customize Keys</string>
+    <string name="practice_arena">Test Controls</string>
+    <string name="enable_engine">Enable KeyMap Service</string>
+    <string name="engine_active">KeyMap Engine Active</string>
+    <string name="engine_inactive">KeyMap Engine Off — Enable in Accessibility</string>
+    <string name="no_games_title">Your TV Game Dock is Empty</string>
+    <string name="no_games_body">Select Add Game to pick Free Fire or any sideloaded game on your TV. Emulator-style WASD &amp; mouse controls auto-load on launch.</string>
+    <string name="picker_title">Add Game From Device</string>
+    <string name="picker_search_hint">Search installed games or apps…</string>
+    <string name="preset_pc_emulator">PC Emulator (WASD + Mouse)</string>
+    <string name="preset_tv_remote">TV Remote Control Mode</string>
+    <string name="preset_gamepad">Gamepad Pro Shooter</string>
+    <string name="preset_freefire_rush">Free Fire Pro Rush (Fast Gloo)</string>
+</resources>
