@@ -28,6 +28,12 @@ object KeyMapperRuntimeBridge {
     private val _activeBindings = MutableStateFlow<List<KeyBindingNode>>(emptyList())
     val activeBindings: StateFlow<List<KeyBindingNode>> = _activeBindings.asStateFlow()
 
+    private val _armedPackageName = MutableStateFlow<String?>(null)
+    val armedPackageName: StateFlow<String?> = _armedPackageName.asStateFlow()
+
+    private val _armedTimestamp = MutableStateFlow(0L)
+    val armedTimestamp: StateFlow<Long> = _armedTimestamp.asStateFlow()
+
     private val _foregroundPackage = MutableStateFlow<String?>(null)
     val foregroundPackage: StateFlow<String?> = _foregroundPackage.asStateFlow()
 
@@ -37,8 +43,20 @@ object KeyMapperRuntimeBridge {
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
 
+    private val _showHudBadges = MutableStateFlow(true)
+    val showHudBadges: StateFlow<Boolean> = _showHudBadges.asStateFlow()
+
+    private val _arrowsActAsWasd = MutableStateFlow(true)
+    val arrowsActAsWasd: StateFlow<Boolean> = _arrowsActAsWasd.asStateFlow()
+
     private val _pressedKeyCodes = MutableStateFlow<Set<Int>>(emptySet())
     val pressedKeyCodes: StateFlow<Set<Int>> = _pressedKeyCodes.asStateFlow()
+
+    private val _lastKeyDiagnostic = MutableStateFlow("Waiting for key…")
+    val lastKeyDiagnostic: StateFlow<String> = _lastKeyDiagnostic.asStateFlow()
+
+    private val _totalKeysMapped = MutableStateFlow(0)
+    val totalKeysMapped: StateFlow<Int> = _totalKeysMapped.asStateFlow()
 
     private val _triggeredActions = MutableSharedFlow<TriggeredActionEvent>(extraBufferCapacity = 32)
     val triggeredActions: SharedFlow<TriggeredActionEvent> = _triggeredActions.asSharedFlow()
@@ -47,12 +65,28 @@ object KeyMapperRuntimeBridge {
         _isServiceConnected.value = connected
     }
 
+    fun armGameForLaunch(profile: GameKeyProfile) {
+        _armedPackageName.value = profile.packageName
+        _armedTimestamp.value = System.currentTimeMillis()
+        _showHudBadges.value = profile.showHudOverlay
+        setActiveProfile(profile)
+        _lastKeyDiagnostic.value = "Armed: ${profile.gameName}"
+    }
+
+    fun clearArmedGame() {
+        _armedPackageName.value = null
+        _armedTimestamp.value = 0L
+    }
+
     fun setActiveProfile(profile: GameKeyProfile?) {
         _activeProfile.value = profile
         _activeBindings.value = if (profile != null) {
             PresetLibrary.deserializeBindings(profile.bindingsJson).filter { it.enabled }
         } else {
             emptyList()
+        }
+        if (profile != null) {
+            _showHudBadges.value = profile.showHudOverlay
         }
         _isPaused.value = false
     }
@@ -69,8 +103,23 @@ object KeyMapperRuntimeBridge {
         _isPaused.value = !_isPaused.value
     }
 
+    fun toggleShowHudBadges() {
+        _showHudBadges.value = !_showHudBadges.value
+    }
+
+    fun toggleArrowsActAsWasd() {
+        _arrowsActAsWasd.value = !_arrowsActAsWasd.value
+    }
+
     fun updatePressedKeys(keys: Set<Int>) {
         _pressedKeyCodes.value = keys
+    }
+
+    fun updateDiagnostic(message: String, incrementMapped: Boolean = false) {
+        _lastKeyDiagnostic.value = message
+        if (incrementMapped) {
+            _totalKeysMapped.value = _totalKeysMapped.value + 1
+        }
     }
 
     fun emitTriggeredAction(node: KeyBindingNode) {

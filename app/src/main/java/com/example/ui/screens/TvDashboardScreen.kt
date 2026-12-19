@@ -74,10 +74,13 @@ fun TvDashboardScreen(
     games: List<GameKeyProfile>,
     connectedInputs: ConnectedInputSummary,
     isServiceActive: Boolean,
+    lastKeyDiagnostic: String,
+    totalKeysMapped: Int,
     getAppIcon: (String) -> Drawable?,
     onAddGameClick: () -> Unit,
     onLoadFreeFireDemo: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
     onOpenPracticeArena: () -> Unit,
     onLaunchGame: (GameKeyProfile) -> Unit,
     onCustomizeGame: (GameKeyProfile) -> Unit,
@@ -111,8 +114,11 @@ fun TvDashboardScreen(
                 HeroCommandBanner(
                     isServiceActive = isServiceActive,
                     connectedInputs = connectedInputs,
+                    lastKeyDiagnostic = lastKeyDiagnostic,
+                    totalKeysMapped = totalKeysMapped,
                     onAddGameClick = onAddGameClick,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenAppInfoSettings = onOpenAppInfoSettings,
                     onOpenPracticeArena = onOpenPracticeArena
                 )
             }
@@ -173,8 +179,11 @@ fun TvDashboardScreen(
 private fun HeroCommandBanner(
     isServiceActive: Boolean,
     connectedInputs: ConnectedInputSummary,
+    lastKeyDiagnostic: String,
+    totalKeysMapped: Int,
     onAddGameClick: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
     onOpenPracticeArena: () -> Unit
 ) {
     Box(
@@ -329,6 +338,12 @@ private fun HeroCommandBanner(
                         accentColor = AmberWarning,
                         modifier = Modifier.testTag("enable_accessibility_button")
                     )
+                    TvActionButton(
+                        label = "Allow Restricted (TV 13+)",
+                        icon = Icons.Default.VerifiedUser,
+                        onClick = onOpenAppInfoSettings,
+                        modifier = Modifier.testTag("open_app_info_button")
+                    )
                 } else {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -347,13 +362,31 @@ private fun HeroCommandBanner(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Auto-Maps on Launch",
+                                text = "Live • $lastKeyDiagnostic ($totalKeysMapped hits)",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = EmeraldActive,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                }
+            }
+
+            if (!isServiceActive) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmberWarning.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Required on Android TV: Enable 'FireKey TV KeyMapper Engine' in Accessibility settings so WASD, Arrow Keys, Space, K (Fire) & L (Scope) work inside Free Fire. On Android 13+, tap 'Allow Restricted' first if Accessibility is greyed out.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFFFE5B8),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
             }
         }

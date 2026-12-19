@@ -54,10 +54,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val isServiceConnected: StateFlow<Boolean> = KeyMapperRuntimeBridge.isServiceConnected
+    val lastKeyDiagnostic: StateFlow<String> = KeyMapperRuntimeBridge.lastKeyDiagnostic
+    val totalKeysMapped: StateFlow<Int> = KeyMapperRuntimeBridge.totalKeysMapped
 
     private val _isAccessibilityEnabledInSettings = MutableStateFlow(false)
     val isAccessibilityEnabledInSettings: StateFlow<Boolean> =
         _isAccessibilityEnabledInSettings.asStateFlow()
+
+    private val _pendingLaunchProfile = MutableStateFlow<GameKeyProfile?>(null)
+    val pendingLaunchProfile: StateFlow<GameKeyProfile?> = _pendingLaunchProfile.asStateFlow()
 
     private val _currentScreen = MutableStateFlow<AppScreen>(AppScreen.Home)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
@@ -208,9 +213,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun launchGameWithKeymap(context: Context, profile: GameKeyProfile) {
+    fun launchGameWithKeymap(context: Context, profile: GameKeyProfile, forceLaunch: Boolean = false) {
+        refreshAccessibilityStatus()
+        val serviceReady = isServiceConnected.value || isAccessibilityEnabledInSettings.value
+
+        if (!serviceReady && !forceLaunch) {
+            _pendingLaunchProfile.value = profile
+            return
+        }
+
+        _pendingLaunchProfile.value = null
         viewModelScope.launch {
-            KeyMapperRuntimeBridge.setActiveProfile(profile)
+            KeyMapperRuntimeBridge.armGameForLaunch(profile)
             repository.markPlayed(profile.packageName)
 
             val intent = scanner.createLaunchIntent(profile.packageName)
@@ -228,6 +242,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissLaunchGuard() {
+        _pendingLaunchProfile.value = null
+    }
+
     fun openAccessibilitySettings(context: Context) {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -235,6 +253,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { context.startActivity(intent) }
             .onFailure {
                 _uiMessage.tryEmit("Open TV Settings > Accessibility > FireKey TV KeyMapper Engine")
+            }
+    }
+
+    fun openAppInfoSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                _uiMessage.tryEmit("Open TV Settings > Apps > FireKey TV > Allow restricted settings")
             }
     }
 

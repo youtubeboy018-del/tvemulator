@@ -1,29 +1,23 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.RectF
-import android.graphics.Typeface
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
-import android.view.Gravity
+import android.util.Log
 import android.view.KeyEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import com.example.MainActivity
 import com.example.data.AppDatabase
 import com.example.data.GameKeyProfile
 import com.example.data.KeyBindingNode
+import com.example.data.KeyCodeTranslator
 import com.example.data.MappingType
-import com.example.data.PresetLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +25,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.math.hypot
 
 class KeyMapperAccessibilityService : AccessibilityService() {
 
@@ -40,99 +33,264 @@ class KeyMapperAccessibilityService : AccessibilityService() {
 
     private var profilesByPackage: Map<String, GameKeyProfile> = emptyMap()
     private var profilesJob: Job? = null
+    private var armedObserverJob: Job? = null
 
     private var windowManager: WindowManager? = null
-    private var hudOverlayView: KeyMapHudOverlayView? = null
+    private var gestureEngine: GestureDispatcherEngine? = null
+    private var hudController: FloatingHudController? = null
 
     private val pressedKeys = mutableSetOf<Int>()
-    private var holdLoopRunnable: Runnable? = null
+    private var holdTapLoopRunnable: Runnable? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         KeyMapperRuntimeBridge.setServiceConnected(true)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
+        gestureEngine = GestureDispatcherEngine(
+            service = this,
+            screenSizeProvider = ::getScreenDimensions
+        )
+        hudController = FloatingHudController(
+            context = this,
+            windowManager = windowManager!!,
+            onTogglePause = {
+                KeyMapperRuntimeBridge.togglePaused()
+                if (KeyMapperRuntimeBridge.isPaused.value) {
+                    releaseAllInputs()
+                }
+                hudController?.invalidateHud()
+            },
+            onToggleHud = {
+                KeyMapperRuntimeBridge.toggleShowHudBadges()
+                hudController?.invalidateHud()
+            },
+            onToggleArrowsAsWasd = {
+                KeyMapperRuntimeBridge.toggleArrowsActAsWasd()
+                KeyMapperRuntimeBridge.updateDiagnostic(
+                    if (KeyMapperRuntimeBridge.arrowsActAsWasd.value) "Arrows → WASD ON" else "Arrows → WASD OFF"
+                )
+                hudController?.invalidateHud()
+            },
+            onTestFireTap = {
+                val fire = KeyMapperRuntimeBridge.activeBindings.value.firstOrNull {
+                    it.id.contains("fire") || it.actionLabel.contains("fire", ignoreCase = true)
+                }
+                if (fire != null) {
+                    gestureEngine?.dispatchTap(fire.xPercent, fire.yPercent, 90L)
+                    KeyMapperRuntimeBridge.updateDiagnostic("TAP → ${fire.actionLabel}", incrementMapped = true)
+                } else {
+                    gestureEngine?.dispatchTap(0.85f, 0.72f, 90L)
+                    KeyMapperRuntimeBridge.updateDiagnostic("TAP → Fire (default)", incrementMapped = true)
+                }
+                hudController?.invalidateHud()
+            },
+            onReturnToApp = {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                runCatching { startActivity(intent) }
+            }
+        )
+
         val dao = AppDatabase.getInstance(applicationContext).gameProfileDao()
         profilesJob?.cancel()
         profilesJob = serviceScope.launch {
             dao.observeAllProfiles().collectLatest { list ->
                 profilesByPackage = list.associateBy { it.packageName }
-                val fg = KeyMapperRuntimeBridge.foregroundPackage.value
-                if (fg != null) {
-                    syncActiveProfileForPackage(fg)
-                } else {
-                    val currentActive = KeyMapperRuntimeBridge.activeProfile.value
-                    if (currentActive != null) {
-                        profilesByPackage[currentActive.packageName]?.let { updated ->
-                            KeyMapperRuntimeBridge.setActiveProfile(updated)
-                            refreshHudOverlay()
-                        }
+                reEvaluateForegroundGame()
+            }
+        }
+
+        // Immediately show floating bar as soon as user clicks Play on a mapped game!
+        armedObserverJob?.cancel()
+        armedObserverJob = serviceScope.launch {
+            KeyMapperRuntimeBridge.armedPackageName.collectLatest { armedPkg ->
+                if (armedPkg != null) {
+                    val profile = profilesByPackage[armedPkg] ?: KeyMapperRuntimeBridge.activeProfile.value
+                    if (profile != null) {
+                        activateGameOverlay(profile)
                     }
                 }
             }
         }
+
+        // Check immediately in case a game is already open when user turns on Accessibility!
+        reEvaluateForegroundGame()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString() ?: return
-            if (pkg == "com.android.systemui" || pkg == "android") return
-            KeyMapperRuntimeBridge.setForegroundPackage(pkg)
-            syncActiveProfileForPackage(pkg)
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val pkg = event.packageName?.toString().orEmpty()
+                if (pkg.isBlank() || isTransientSystemOrInputPackage(pkg)) {
+                    // NEVER deactivate the mapped game when an IME keyboard, virtual mouse overlay,
+                    // volume dialog, toast, or system popup flashes on screen!
+                    return
+                }
+                handleRealForegroundPackage(pkg)
+            }
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                reEvaluateForegroundGame()
+            }
         }
     }
 
-    private fun syncActiveProfileForPackage(pkg: String) {
+    private fun reEvaluateForegroundGame() {
+        val detectedPkg = findTopApplicationPackage() ?: return
+        if (isTransientSystemOrInputPackage(detectedPkg)) return
+        handleRealForegroundPackage(detectedPkg)
+    }
+
+    private fun handleRealForegroundPackage(pkg: String) {
+        KeyMapperRuntimeBridge.setForegroundPackage(pkg)
+
         if (pkg == packageName) {
-            // Inside FireKey TV itself: keep any manually armed profile data, hide external HUD
-            removeHudOverlay()
-            releaseAllInputs()
+            val armedAt = KeyMapperRuntimeBridge.armedTimestamp.value
+            val justArmed = armedAt > 0L && (System.currentTimeMillis() - armedAt) < 4000L
+            if (!justArmed) {
+                // User returned to FireKey TV UI; hide external game HUD so it doesn't clutter the editor
+                hudController?.hideAll()
+                releaseAllInputs()
+            }
             return
         }
 
         val matchingProfile = profilesByPackage[pkg]
         if (matchingProfile != null && matchingProfile.autoActivateOnLaunch) {
-            KeyMapperRuntimeBridge.setActiveProfile(matchingProfile)
-            if (matchingProfile.showHudOverlay) {
-                showOrUpdateHudOverlay(matchingProfile)
-            } else {
-                removeHudOverlay()
-            }
-        } else {
-            // Left mapped game (e.g. returned to TV Home launcher)
-            if (KeyMapperRuntimeBridge.activeProfile.value?.packageName != pkg) {
-                KeyMapperRuntimeBridge.setActiveProfile(null)
-                removeHudOverlay()
-                releaseAllInputs()
+            activateGameOverlay(matchingProfile)
+            return
+        }
+
+        // Check if we recently armed this game from FireKey TV (covers launcher/splash handoff)
+        val armedPkg = KeyMapperRuntimeBridge.armedPackageName.value
+        val armedAt = KeyMapperRuntimeBridge.armedTimestamp.value
+        val withinLaunchGrace = armedPkg != null && (System.currentTimeMillis() - armedAt) < 12000L
+        if (withinLaunchGrace && armedPkg == pkg) {
+            val armedProfile = KeyMapperRuntimeBridge.activeProfile.value ?: profilesByPackage[armedPkg]
+            if (armedProfile != null) {
+                activateGameOverlay(armedProfile)
+                return
             }
         }
+
+        // Check if the user genuinely switched to another app / Home launcher
+        val currentActive = KeyMapperRuntimeBridge.activeProfile.value
+        if (currentActive != null && pkg != currentActive.packageName && !withinLaunchGrace) {
+            // Double check via active interactive windows before dropping the game
+            val confirmedApp = findTopApplicationPackage()
+            if (confirmedApp == currentActive.packageName) {
+                return
+            }
+            if (confirmedApp != null && isTransientSystemOrInputPackage(confirmedApp)) {
+                return
+            }
+            Log.d(TAG, "Left game ${currentActive.packageName} -> $pkg")
+            KeyMapperRuntimeBridge.clearArmedGame()
+            KeyMapperRuntimeBridge.setActiveProfile(null)
+            hudController?.hideAll()
+            releaseAllInputs()
+        }
+    }
+
+    private fun activateGameOverlay(profile: GameKeyProfile) {
+        KeyMapperRuntimeBridge.setActiveProfile(profile)
+        val bindings = KeyMapperRuntimeBridge.activeBindings.value
+        hudController?.showOrUpdate(profile, bindings)
+    }
+
+    /**
+     * Inspects TYPE_APPLICATION windows to reliably identify the fullscreen game behind
+     * any floating virtual mouse cursor, soft keyboard, or TV notification overlay.
+     */
+    private fun findTopApplicationPackage(): String? {
+        runCatching {
+            val appWindows = windows?.filter {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION
+            }.orEmpty()
+
+            // Prefer active/focused application window that isn't transient
+            val focused = appWindows.firstOrNull { it.isActive || it.isFocused }
+                ?.root?.packageName?.toString()
+            if (!focused.isNullOrBlank() && !isTransientSystemOrInputPackage(focused)) {
+                return focused
+            }
+
+            // Otherwise take the highest-layer non-transient application window
+            val top = appWindows.sortedByDescending { it.layer }
+                .firstNotNullOfOrNull { win ->
+                    val pkg = win.root?.packageName?.toString()
+                    if (!pkg.isNullOrBlank() && !isTransientSystemOrInputPackage(pkg)) pkg else null
+                }
+            if (top != null) return top
+        }
+        return runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+    }
+
+    /**
+     * Skips system overlays, IMEs, and mobile virtual-keyboard/mouse helper packages so they
+     * never accidentally turn off keymapping while Free Fire is running underneath.
+     */
+    private fun isTransientSystemOrInputPackage(pkg: String): Boolean {
+        if (pkg == "android" || pkg == "com.android.systemui") return true
+        val lower = pkg.lowercase()
+        val ignoredTokens = listOf(
+            "inputmethod",
+            "gboard",
+            "keyboard",
+            ".ime",
+            "permissioncontroller",
+            "packageinstaller",
+            "android.tv.settings.overlay",
+            "volume",
+            "virtualmouse",
+            "remotemouse",
+            "zank",
+            "cetusplay",
+            "mouse4tv"
+        )
+        return ignoredTokens.any { lower.contains(it) }
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
-        val fgPkg = KeyMapperRuntimeBridge.foregroundPackage.value
-        val activeProfile = KeyMapperRuntimeBridge.activeProfile.value
 
-        // Only intercept keys when a mapped game is actually in the foreground
-        if (fgPkg == null || fgPkg == packageName || activeProfile == null || fgPkg != activeProfile.packageName) {
-            return false
-        }
+        val activeProfile = KeyMapperRuntimeBridge.activeProfile.value ?: return false
+        val fgPkg = KeyMapperRuntimeBridge.foregroundPackage.value
+        val armedPkg = KeyMapperRuntimeBridge.armedPackageName.value
+
+        // Never intercept inside FireKey TV's own editor/dashboard
+        if (fgPkg == packageName) return false
+
+        // Allow mapping if foreground matches active game OR matches the armed game waiting on splash
+        val isGameActive = fgPkg == activeProfile.packageName ||
+            (armedPkg == activeProfile.packageName) ||
+            (fgPkg != null && isTransientSystemOrInputPackage(fgPkg))
+
+        if (!isGameActive) return false
 
         val keyCode = event.keyCode
+        val keyLabel = KeyCodeTranslator.formatKeyCode(keyCode)
 
-        // Never trap Home, Power, Volume, or TV Back exit
+        // Never swallow Home, Power, Volume, or Back so user is never trapped
         if (keyCode == KeyEvent.KEYCODE_HOME ||
             keyCode == KeyEvent.KEYCODE_POWER ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE ||
             keyCode == KeyEvent.KEYCODE_BACK
         ) {
             return false
         }
 
-        // Toggle pause with F12
+        // Toggle Pause with F12
         if (keyCode == KeyEvent.KEYCODE_F12 && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             KeyMapperRuntimeBridge.togglePaused()
-            hudOverlayView?.invalidate()
+            if (KeyMapperRuntimeBridge.isPaused.value) {
+                releaseAllInputs()
+            }
+            hudController?.invalidateHud()
             return true
         }
 
@@ -149,133 +307,126 @@ class KeyMapperAccessibilityService : AccessibilityService() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 KeyMapperRuntimeBridge.toggleAimMode()
                 KeyMapperRuntimeBridge.emitTriggeredAction(aimNode)
-                hudOverlayView?.invalidate()
+                KeyMapperRuntimeBridge.updateDiagnostic(
+                    "$keyLabel → AIM ${if (KeyMapperRuntimeBridge.isAimModeActive.value) "ON" else "OFF"}",
+                    incrementMapped = true
+                )
+                hudController?.invalidateHud()
             }
             return true
         }
 
-        // Check Joystick 4-way binding
-        val joystickNode = bindings.firstOrNull {
-            it.type == MappingType.JOYSTICK_4WAY &&
-                (it.secondaryKeyCodes.contains(keyCode) || it.keyCode == keyCode)
-        }
+        // Check Joystick 4-way binding (WASD + optional Arrow Keys fallback!)
+        val joystickNode = bindings.firstOrNull { it.type == MappingType.JOYSTICK_4WAY }
         if (joystickNode != null) {
-            handleJoystickKey(event, joystickNode)
-            return true
+            val isDirectJoystickKey = joystickNode.secondaryKeyCodes.contains(keyCode) ||
+                joystickNode.keyCode == keyCode
+            val isArrowFallback = KeyMapperRuntimeBridge.arrowsActAsWasd.value && keyCode in ARROW_KEYS
+            if (isDirectJoystickKey || isArrowFallback) {
+                handleJoystickKey(event, joystickNode, keyLabel)
+                return true
+            }
         }
 
-        // Check standard Tap / Hold / Swipe Macro bindings
+        // Check standard Tap / Hold / Double Tap / Swipe Macro bindings
         val matchedNode = bindings.firstOrNull {
             it.type != MappingType.JOYSTICK_4WAY &&
                 (it.keyCode == keyCode || it.secondaryKeyCodes.contains(keyCode))
-        } ?: return false
+        }
+
+        if (matchedNode == null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                KeyMapperRuntimeBridge.updateDiagnostic("$keyLabel (unmapped)")
+                hudController?.invalidateHud()
+            }
+            return false
+        }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
-            val isFirstPress = event.repeatCount == 0
-            pressedKeys.add(keyCode)
+            val newlyAdded = pressedKeys.add(keyCode)
             KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
-            hudOverlayView?.invalidate()
+            hudController?.invalidateHud()
 
-            if (isFirstPress) {
+            if (newlyAdded || event.repeatCount == 0) {
                 KeyMapperRuntimeBridge.emitTriggeredAction(matchedNode)
+                KeyMapperRuntimeBridge.updateDiagnostic(
+                    "$keyLabel → ${matchedNode.actionLabel.substringBefore(" /")}",
+                    incrementMapped = true
+                )
                 when (matchedNode.type) {
-                    MappingType.TAP -> dispatchNormalizedTap(
+                    MappingType.TAP -> gestureEngine?.dispatchTap(
                         matchedNode.xPercent,
                         matchedNode.yPercent,
-                        durationMs = if (matchedNode.holdMode) 180L else 55L
+                        durationMs = if (matchedNode.holdMode) 150L else 55L
                     )
-                    MappingType.DOUBLE_TAP -> {
-                        dispatchNormalizedTap(matchedNode.xPercent, matchedNode.yPercent, 45L)
-                        mainHandler.postDelayed({
-                            dispatchNormalizedTap(matchedNode.xPercent, matchedNode.yPercent, 45L)
-                        }, 90L)
-                    }
+                    MappingType.DOUBLE_TAP -> gestureEngine?.dispatchDoubleTap(
+                        matchedNode.xPercent,
+                        matchedNode.yPercent
+                    )
                     MappingType.SWIPE_MACRO -> {
                         val endX = matchedNode.swipeEndXPercent ?: matchedNode.xPercent
-                        val endY = matchedNode.swipeEndYPercent ?: (matchedNode.yPercent - 0.12f).coerceAtLeast(0.05f)
-                        dispatchNormalizedSwipe(
+                        val endY = matchedNode.swipeEndYPercent
+                            ?: (matchedNode.yPercent - 0.14f).coerceAtLeast(0.05f)
+                        gestureEngine?.dispatchSwipe(
                             matchedNode.xPercent,
                             matchedNode.yPercent,
                             endX,
                             endY,
-                            durationMs = 130L
+                            durationMs = 125L
                         )
                     }
                     else -> Unit
                 }
                 if (matchedNode.holdMode) {
-                    ensureHoldLoopRunning()
+                    ensureHoldTapLoopRunning()
                 }
+                hudController?.invalidateHud()
             }
             return true
         } else if (event.action == KeyEvent.ACTION_UP) {
             pressedKeys.remove(keyCode)
             KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
-            hudOverlayView?.invalidate()
+            hudController?.invalidateHud()
             return true
         }
 
         return false
     }
 
-    private fun handleJoystickKey(event: KeyEvent, joystickNode: KeyBindingNode) {
+    private fun handleJoystickKey(event: KeyEvent, node: KeyBindingNode, keyLabel: String) {
         val keyCode = event.keyCode
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val added = pressedKeys.add(keyCode)
-            KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
-            hudOverlayView?.invalidate()
-            if (added || event.repeatCount == 0) {
-                KeyMapperRuntimeBridge.emitTriggeredAction(joystickNode)
-                dispatchJoystickVector(joystickNode)
-                ensureHoldLoopRunning()
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val added = pressedKeys.add(keyCode)
+                KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
+                if (added || event.repeatCount == 0) {
+                    KeyMapperRuntimeBridge.emitTriggeredAction(node)
+                    KeyMapperRuntimeBridge.updateDiagnostic("$keyLabel → MOVE", incrementMapped = true)
+                }
+                pushJoystickVector(node)
+                hudController?.invalidateHud()
             }
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            pressedKeys.remove(keyCode)
-            KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
-            hudOverlayView?.invalidate()
-            if (hasActiveJoystickKeys(joystickNode)) {
-                dispatchJoystickVector(joystickNode)
+            KeyEvent.ACTION_UP -> {
+                pressedKeys.remove(keyCode)
+                KeyMapperRuntimeBridge.updatePressedKeys(pressedKeys.toSet())
+                pushJoystickVector(node)
+                hudController?.invalidateHud()
             }
         }
     }
 
-    private fun hasActiveJoystickKeys(node: KeyBindingNode): Boolean =
-        node.secondaryKeyCodes.any { pressedKeys.contains(it) }
-
-    private fun ensureHoldLoopRunning() {
-        if (holdLoopRunnable != null) return
-        val runnable = object : Runnable {
-            override fun run() {
-                if (pressedKeys.isEmpty() || KeyMapperRuntimeBridge.isPaused.value) {
-                    holdLoopRunnable = null
-                    return
-                }
-                val bindings = KeyMapperRuntimeBridge.activeBindings.value
-                val joystick = bindings.firstOrNull {
-                    it.type == MappingType.JOYSTICK_4WAY && hasActiveJoystickKeys(it)
-                }
-                if (joystick != null) {
-                    dispatchJoystickVector(joystick)
-                }
-                bindings.filter {
-                    it.type == MappingType.TAP && it.holdMode && pressedKeys.contains(it.keyCode)
-                }.forEach { heldButton ->
-                    dispatchNormalizedTap(heldButton.xPercent, heldButton.yPercent, durationMs = 130L)
-                }
-                mainHandler.postDelayed(this, 145L)
-            }
-        }
-        holdLoopRunnable = runnable
-        mainHandler.postDelayed(runnable, 145L)
-    }
-
-    private fun dispatchJoystickVector(node: KeyBindingNode) {
+    private fun pushJoystickVector(node: KeyBindingNode) {
         val dirs = node.secondaryKeyCodes
-        if (dirs.size < 4) return
-        val up = pressedKeys.contains(dirs[0])
-        val down = pressedKeys.contains(dirs[1])
-        val left = pressedKeys.contains(dirs[2])
-        val right = pressedKeys.contains(dirs[3])
+        val arrowsFallback = KeyMapperRuntimeBridge.arrowsActAsWasd.value
+
+        val up = (dirs.size >= 1 && pressedKeys.contains(dirs[0])) ||
+            (arrowsFallback && pressedKeys.contains(KeyEvent.KEYCODE_DPAD_UP))
+        val down = (dirs.size >= 2 && pressedKeys.contains(dirs[1])) ||
+            (arrowsFallback && pressedKeys.contains(KeyEvent.KEYCODE_DPAD_DOWN))
+        val left = (dirs.size >= 3 && pressedKeys.contains(dirs[2])) ||
+            (arrowsFallback && pressedKeys.contains(KeyEvent.KEYCODE_DPAD_LEFT))
+        val right = (dirs.size >= 4 && pressedKeys.contains(dirs[3])) ||
+            (arrowsFallback && pressedKeys.contains(KeyEvent.KEYCODE_DPAD_RIGHT))
 
         var dx = 0f
         var dy = 0f
@@ -283,43 +434,33 @@ class KeyMapperAccessibilityService : AccessibilityService() {
         if (down) dy += 1f
         if (left) dx -= 1f
         if (right) dx += 1f
-        if (dx == 0f && dy == 0f) return
 
-        val mag = hypot(dx, dy)
-        val nx = dx / mag
-        val ny = dy / mag
-        val endX = (node.xPercent + nx * node.radiusPercent).coerceIn(0.02f, 0.98f)
-        val endY = (node.yPercent + ny * node.radiusPercent * 1.4f).coerceIn(0.02f, 0.98f)
-        dispatchNormalizedSwipe(node.xPercent, node.yPercent, endX, endY, durationMs = 135L)
+        gestureEngine?.updateJoystickDirection(node, dx, dy)
     }
 
-    private fun dispatchNormalizedTap(xPercent: Float, yPercent: Float, durationMs: Long) {
-        val (w, h) = getScreenDimensions()
-        val x = (xPercent * w).coerceIn(1f, w - 1f)
-        val y = (yPercent * h).coerceIn(1f, h - 1f)
-        val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
-    }
-
-    private fun dispatchNormalizedSwipe(
-        startXPercent: Float,
-        startYPercent: Float,
-        endXPercent: Float,
-        endYPercent: Float,
-        durationMs: Long
-    ) {
-        val (w, h) = getScreenDimensions()
-        val sx = (startXPercent * w).coerceIn(1f, w - 1f)
-        val sy = (startYPercent * h).coerceIn(1f, h - 1f)
-        val ex = (endXPercent * w).coerceIn(1f, w - 1f)
-        val ey = (endYPercent * h).coerceIn(1f, h - 1f)
-        val path = Path().apply {
-            moveTo(sx, sy)
-            lineTo(ex, ey)
+    private fun ensureHoldTapLoopRunning() {
+        if (holdTapLoopRunnable != null) return
+        val runnable = object : Runnable {
+            override fun run() {
+                if (pressedKeys.isEmpty() || KeyMapperRuntimeBridge.isPaused.value) {
+                    holdTapLoopRunnable = null
+                    return
+                }
+                val heldButtons = KeyMapperRuntimeBridge.activeBindings.value.filter {
+                    it.type == MappingType.TAP && it.holdMode && pressedKeys.contains(it.keyCode)
+                }
+                if (heldButtons.isEmpty()) {
+                    holdTapLoopRunnable = null
+                    return
+                }
+                heldButtons.forEach { btn ->
+                    gestureEngine?.dispatchTap(btn.xPercent, btn.yPercent, durationMs = 110L)
+                }
+                mainHandler.postDelayed(this, 130L)
+            }
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        holdTapLoopRunnable = runnable
+        mainHandler.postDelayed(runnable, 130L)
     }
 
     private fun getScreenDimensions(): Pair<Float, Float> {
@@ -335,168 +476,36 @@ class KeyMapperAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun showOrUpdateHudOverlay(profile: GameKeyProfile) {
-        val wm = windowManager ?: return
-        val bindings = PresetLibrary.deserializeBindings(profile.bindingsJson).filter { it.enabled }
-
-        if (hudOverlayView == null) {
-            val view = KeyMapHudOverlayView(this)
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
-            runCatching {
-                wm.addView(view, params)
-                hudOverlayView = view
-            }
-        }
-        hudOverlayView?.updateData(profile, bindings)
-    }
-
-    private fun refreshHudOverlay() {
-        val active = KeyMapperRuntimeBridge.activeProfile.value ?: return
-        if (active.showHudOverlay && KeyMapperRuntimeBridge.foregroundPackage.value == active.packageName) {
-            showOrUpdateHudOverlay(active)
-        } else {
-            removeHudOverlay()
-        }
-    }
-
-    private fun removeHudOverlay() {
-        val view = hudOverlayView ?: return
-        runCatching { windowManager?.removeViewImmediate(view) }
-        hudOverlayView = null
-    }
-
     private fun releaseAllInputs() {
         pressedKeys.clear()
         KeyMapperRuntimeBridge.updatePressedKeys(emptySet())
-        holdLoopRunnable?.let { mainHandler.removeCallbacks(it) }
-        holdLoopRunnable = null
+        holdTapLoopRunnable?.let { mainHandler.removeCallbacks(it) }
+        holdTapLoopRunnable = null
+        gestureEngine?.releaseAll()
     }
 
     override fun onInterrupt() {
         releaseAllInputs()
-        removeHudOverlay()
+        hudController?.hideAll()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         releaseAllInputs()
-        removeHudOverlay()
+        hudController?.hideAll()
         profilesJob?.cancel()
+        armedObserverJob?.cancel()
         serviceScope.cancel()
         KeyMapperRuntimeBridge.setServiceConnected(false)
     }
-}
 
-private class KeyMapHudOverlayView(context: Context) : View(context) {
-    private var profile: GameKeyProfile? = null
-    private var bindings: List<KeyBindingNode> = emptyList()
-
-    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 24f
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
-    private val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 11, 14, 20)
-        style = Paint.Style.FILL
-    }
-    private val bannerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(255, 138, 66)
-        textSize = 22f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-
-    fun updateData(profile: GameKeyProfile, bindings: List<KeyBindingNode>) {
-        this.profile = profile
-        this.bindings = bindings
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val p = profile ?: return
-        val alphaInt = (p.hudOpacity.coerceIn(0.15f, 1f) * 255).toInt()
-        val pressed = KeyMapperRuntimeBridge.pressedKeyCodes.value
-        val paused = KeyMapperRuntimeBridge.isPaused.value
-        val aimOn = KeyMapperRuntimeBridge.isAimModeActive.value
-
-        // Top subtle status pill
-        val statusText = buildString {
-            append("FIREKEY TV • ")
-            append(if (paused) "PAUSED (F12)" else "ACTIVE")
-            if (aimOn && !paused) append(" • AIM LOCK ON")
-        }
-        val pillWidth = bannerTextPaint.measureText(statusText) + 48f
-        val pillRect = RectF(28f, 22f, 28f + pillWidth, 64f)
-        canvas.drawRoundRect(pillRect, 20f, 20f, bannerPaint)
-        bannerTextPaint.color = if (paused) Color.rgb(239, 68, 68) else Color.rgb(0, 229, 255)
-        canvas.drawText(statusText, 52f, 50f, bannerTextPaint)
-
-        if (paused) return
-
-        val w = width.toFloat()
-        val h = height.toFloat()
-
-        for (node in bindings) {
-            val cx = node.xPercent * w
-            val cy = node.yPercent * h
-            val isPressed = pressed.contains(node.keyCode) ||
-                node.secondaryKeyCodes.any { pressed.contains(it) }
-
-            if (node.type == MappingType.JOYSTICK_4WAY) {
-                val radius = node.radiusPercent * w.coerceAtLeast(h) * 0.55f
-                badgeBgPaint.color = Color.argb((alphaInt * 0.45f).toInt(), 18, 23, 34)
-                badgeBorderPaint.color = if (isPressed) {
-                    Color.argb(alphaInt, 255, 107, 26)
-                } else {
-                    Color.argb(alphaInt, 0, 229, 255)
-                }
-                canvas.drawCircle(cx, cy, radius, badgeBgPaint)
-                canvas.drawCircle(cx, cy, radius, badgeBorderPaint)
-                badgeTextPaint.alpha = alphaInt
-                canvas.drawText(node.keyDisplay, cx, cy + 8f, badgeTextPaint)
-            } else {
-                val label = node.keyDisplay
-                val pillW = (badgeTextPaint.measureText(label) + 28f).coerceAtLeast(52f)
-                val pillH = 38f
-                val rect = RectF(cx - pillW / 2f, cy - pillH / 2f, cx + pillW / 2f, cy + pillH / 2f)
-
-                badgeBgPaint.color = if (isPressed) {
-                    Color.argb(alphaInt, 255, 107, 26)
-                } else {
-                    Color.argb((alphaInt * 0.72f).toInt(), 20, 26, 38)
-                }
-                badgeBorderPaint.color = if (isPressed) {
-                    Color.argb(255, 255, 210, 128)
-                } else if (node.type == MappingType.AIM_CROSSHAIR) {
-                    Color.argb(alphaInt, 0, 229, 255)
-                } else {
-                    Color.argb((alphaInt * 0.85f).toInt(), 255, 107, 26)
-                }
-
-                canvas.drawRoundRect(rect, 12f, 12f, badgeBgPaint)
-                canvas.drawRoundRect(rect, 12f, 12f, badgeBorderPaint)
-                badgeTextPaint.alpha = alphaInt
-                canvas.drawText(label, cx, cy + 8f, badgeTextPaint)
-            }
-        }
+    companion object {
+        private const val TAG = "FireKeyService"
+        private val ARROW_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT
+        )
     }
 }
