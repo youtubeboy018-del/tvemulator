@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +41,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardVoice
@@ -43,7 +53,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -68,6 +80,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -77,6 +90,7 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiAutoMapState
 import com.example.data.GameKeyProfile
 import com.example.data.InputSourceType
 import com.example.data.KeyBindingNode
@@ -95,8 +110,10 @@ import com.example.ui.components.KeycapBadge
 import com.example.ui.components.TvActionButton
 import com.example.ui.theme.BlazeOrange
 import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldActive
+import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.GunmetalCard
 import com.example.ui.theme.GunmetalElevated
 import com.example.ui.theme.HairlineBorder
@@ -110,6 +127,10 @@ fun KeymapEditorScreen(
     bindings: List<KeyBindingNode>,
     selectedNodeId: String?,
     isCapturingKey: Boolean,
+    aiAutoMapState: AiAutoMapState,
+    backgroundScreenshot: Bitmap?,
+    onAutoMapScreenshotUri: (Uri) -> Unit,
+    onDismissAiState: () -> Unit,
     onSelectNode: (String) -> Unit,
     onMoveNodeDelta: (Float, Float) -> Unit,
     onDragNodePosition: (String, Float, Float) -> Unit,
@@ -137,6 +158,18 @@ fun KeymapEditorScreen(
 
     var showAddNodeDialog by remember { mutableStateOf(false) }
     val selectedNode = bindings.firstOrNull { it.id == selectedNodeId }
+    val screenshotPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAutoMapScreenshotUri(uri)
+        }
+    }
+    val launchScreenshotPicker = {
+        screenshotPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -178,6 +211,13 @@ fun KeymapEditorScreen(
                     )
                 }
                 TvActionButton(
+                    label = "AI Auto-Map",
+                    icon = Icons.Default.AutoAwesome,
+                    onClick = launchScreenshotPicker,
+                    accentColor = Color(0xFFA855F7),
+                    modifier = Modifier.testTag("ai_auto_map_button")
+                )
+                TvActionButton(
                     label = "Test",
                     icon = Icons.Default.SportsEsports,
                     onClick = onOpenPractice
@@ -216,6 +256,15 @@ fun KeymapEditorScreen(
                 }
             }
 
+            // Inline AI Vision Status Banner
+            if (aiAutoMapState !is AiAutoMapState.Idle) {
+                AiAutoMapStatusBanner(
+                    state = aiAutoMapState,
+                    onRetry = launchScreenshotPicker,
+                    onDismiss = onDismissAiState
+                )
+            }
+
             // Main Adaptive Workspace (Widescreen TV: Side-by-Side; Narrow: Stacked)
             BoxWithConstraints(modifier = Modifier.weight(1f)) {
                 val isWide = maxWidth >= 820.dp
@@ -234,6 +283,7 @@ fun KeymapEditorScreen(
                             FreeFireHudCanvas(
                                 bindings = bindings,
                                 selectedNodeId = selectedNodeId,
+                                backgroundScreenshot = backgroundScreenshot,
                                 onSelectNode = onSelectNode,
                                 onDragNode = onDragNodePosition,
                                 modifier = Modifier
@@ -267,6 +317,7 @@ fun KeymapEditorScreen(
                             FreeFireHudCanvas(
                                 bindings = bindings,
                                 selectedNodeId = selectedNodeId,
+                                backgroundScreenshot = backgroundScreenshot,
                                 onSelectNode = onSelectNode,
                                 onDragNode = onDragNodePosition,
                                 modifier = Modifier
@@ -317,14 +368,132 @@ fun KeymapEditorScreen(
 }
 
 @Composable
+private fun AiAutoMapStatusBanner(
+    state: AiAutoMapState,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val bgColor: Color
+    val borderColor: Color
+    val iconTint: Color
+    when (state) {
+        is AiAutoMapState.Scanning -> {
+            bgColor = Color(0xFF231336)
+            borderColor = Color(0xFFA855F7)
+            iconTint = Color(0xFFD8B4FE)
+        }
+        is AiAutoMapState.Success -> {
+            bgColor = EmeraldContainer
+            borderColor = EmeraldActive
+            iconTint = EmeraldActive
+        }
+        is AiAutoMapState.Error -> {
+            bgColor = CrimsonContainer
+            borderColor = CrimsonAlert
+            iconTint = CrimsonAlert
+        }
+        AiAutoMapState.Idle -> return
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.8f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_status_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+        ) {
+            when (state) {
+                is AiAutoMapState.Scanning -> {
+                    CircularProgressIndicator(
+                        color = iconTint,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                is AiAutoMapState.Success -> {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "AI mapping complete",
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = state.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss AI status",
+                            tint = Color.White
+                        )
+                    }
+                }
+                is AiAutoMapState.Error -> {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = "AI mapping error",
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss AI error",
+                            tint = Color.White
+                        )
+                    }
+                }
+                AiAutoMapState.Idle -> Unit
+            }
+        }
+    }
+}
+
+@Composable
 private fun FreeFireHudCanvas(
     bindings: List<KeyBindingNode>,
     selectedNodeId: String?,
+    backgroundScreenshot: Bitmap? = null,
     onSelectNode: (String) -> Unit,
     onDragNode: (String, Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var canvasSize by remember { mutableStateOf(IntSize(1280, 720)) }
+    val screenshotImageBitmap = remember(backgroundScreenshot) {
+        backgroundScreenshot?.asImageBitmap()
+    }
 
     Box(
         modifier = modifier
@@ -333,6 +502,21 @@ private fun FreeFireHudCanvas(
             .border(2.dp, HairlineBorder, RoundedCornerShape(20.dp))
             .onSizeChanged { canvasSize = it }
     ) {
+        // Real game screenshot backdrop when user picks a screenshot for AI Auto-Map
+        if (screenshotImageBitmap != null) {
+            Image(
+                bitmap = screenshotImageBitmap,
+                contentDescription = "Game HUD screenshot",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x450A1019))
+            )
+        }
+
         // Tactical Free Fire 16:9 HUD Blueprint Background
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -340,47 +524,50 @@ private fun FreeFireHudCanvas(
 
             // Subtle tactical grid
             val step = w / 16f
+            val gridAlpha = if (screenshotImageBitmap != null) 0x0EFFFFFF else 0x18FFFFFF
             var x = step
             while (x < w) {
-                drawLine(Color(0x18FFFFFF), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                drawLine(Color(gridAlpha), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
                 x += step
             }
             var y = step
             while (y < h) {
-                drawLine(Color(0x18FFFFFF), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                drawLine(Color(gridAlpha), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
                 y += step
             }
 
-            // Minimap silhouette (top-left)
-            drawRoundRect(
-                color = Color(0x2800E5FF),
-                topLeft = Offset(w * 0.025f, h * 0.04f),
-                size = Size(w * 0.13f, h * 0.22f),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2f)
-            )
-            // Weapon HUD silhouette (top-right)
-            drawRoundRect(
-                color = Color(0x28FF6B1A),
-                topLeft = Offset(w * 0.72f, h * 0.04f),
-                size = Size(w * 0.25f, h * 0.17f),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2f)
-            )
-            // Center Aim Crosshair guide
-            drawCircle(
-                color = Color(0x4400E5FF),
-                radius = 16f,
-                center = Offset(w * 0.5f, h * 0.5f),
-                style = Stroke(width = 2f)
-            )
-            // HP bar silhouette (bottom-center)
-            drawRoundRect(
-                color = Color(0x2822C55E),
-                topLeft = Offset(w * 0.36f, h * 0.88f),
-                size = Size(w * 0.28f, h * 0.06f),
-                cornerRadius = CornerRadius(8f, 8f)
-            )
+            if (screenshotImageBitmap == null) {
+                // Minimap silhouette (top-left)
+                drawRoundRect(
+                    color = Color(0x2800E5FF),
+                    topLeft = Offset(w * 0.025f, h * 0.04f),
+                    size = Size(w * 0.13f, h * 0.22f),
+                    cornerRadius = CornerRadius(12f, 12f),
+                    style = Stroke(width = 2f)
+                )
+                // Weapon HUD silhouette (top-right)
+                drawRoundRect(
+                    color = Color(0x28FF6B1A),
+                    topLeft = Offset(w * 0.72f, h * 0.04f),
+                    size = Size(w * 0.25f, h * 0.17f),
+                    cornerRadius = CornerRadius(12f, 12f),
+                    style = Stroke(width = 2f)
+                )
+                // Center Aim Crosshair guide
+                drawCircle(
+                    color = Color(0x4400E5FF),
+                    radius = 16f,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    style = Stroke(width = 2f)
+                )
+                // HP bar silhouette (bottom-center)
+                drawRoundRect(
+                    color = Color(0x2822C55E),
+                    topLeft = Offset(w * 0.36f, h * 0.88f),
+                    size = Size(w * 0.28f, h * 0.06f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
+            }
         }
 
         // Mapped Key Nodes

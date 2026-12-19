@@ -4,13 +4,22 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.hardware.input.InputManager
+import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import android.view.InputDevice
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiAutoMapState
+import com.example.ai.AiHudAutoMapper
 import com.example.data.AppDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.ConnectedInputSummary
 import com.example.data.GameKeyProfile
 import com.example.data.GameRepository
@@ -88,6 +97,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isCapturingKey = MutableStateFlow(false)
     val isCapturingKey: StateFlow<Boolean> = _isCapturingKey.asStateFlow()
 
+    private val _aiAutoMapState = MutableStateFlow<AiAutoMapState>(AiAutoMapState.Idle)
+    val aiAutoMapState: StateFlow<AiAutoMapState> = _aiAutoMapState.asStateFlow()
+
+    private val _editorScreenshotBitmap = MutableStateFlow<Bitmap?>(null)
+    val editorScreenshotBitmap: StateFlow<Bitmap?> = _editorScreenshotBitmap.asStateFlow()
+
     private val _uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val uiMessage = _uiMessage.asSharedFlow()
 
@@ -104,6 +119,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inputManager.registerInputDeviceListener(inputDeviceListener, null)
         refreshConnectedInputDevices()
         refreshAccessibilityStatus()
+        upgradeLegacyFreeFirePresetOnce()
+    }
+
+    private fun upgradeLegacyFreeFirePresetOnce() {
+        val prefs = appContext.getSharedPreferences("firekey_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("calibrated_v12_tv", false)) return
+        viewModelScope.launch {
+            val all = repository.getAllProfilesSnapshot()
+            for (profile in all) {
+                if (profile.presetStyle == PresetStyle.FREE_FIRE_PC_EMULATOR) {
+                    val fresh = PresetLibrary.createBindingsForPreset(PresetStyle.FREE_FIRE_PC_EMULATOR)
+                    repository.saveProfile(
+                        profile.copy(bindingsJson = PresetLibrary.serializeBindings(fresh))
+                    )
+                }
+            }
+            prefs.edit().putBoolean("calibrated_v12_tv", true).apply()
+        }
     }
 
     override fun onCleared() {
@@ -148,13 +181,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 names.add(device.name)
             }
         }
-        _connectedInputs.value = ConnectedInputSummary(
+        val summary = ConnectedInputSummary(
             hasKeyboard = hasKeyboard,
             hasMouse = hasMouse,
             hasGamepad = hasGamepad,
             hasTvRemote = true,
+            detectedExternalByEvent = KeyMapperRuntimeBridge.externalKeyboardDetectedByEvent.value,
             deviceNames = names.distinct()
         )
+        _connectedInputs.value = summary
+        KeyMapperRuntimeBridge.setActiveInputMode(summary.activeInputMode)
     }
 
     fun getAppIcon(packageName: String): Drawable? {
@@ -267,6 +303,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
+    fun clearAiAutoMapState() {
+        _aiAutoMapState.value = AiAutoMapState.Idle
+    }
+
+    fun autoMapFromScreenshotUri(uri: Uri) {
+        val current = _editingProfile.value ?: return
+        viewModelScope.launch {
+            _aiAutoMapState.value = AiAutoMapState.Scanning("Reading game screenshot…")
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                } ?: throw IllegalStateException("Could not decode the selected screenshot image.")
+
+                _editorScreenshotBitmap.value = bitmap
+                _aiAutoMapState.value = AiAutoMapState.Scanning(
+                    "AI Vision scanning ${current.gameName} HUD buttons…"
+                )
+
+                val (detectedGame, detectedNodes) = AiHudAutoMapper.detectHudBindings(
+                    screenshot = bitmap,
+                    gameName = current.gameName,
+                    inputMode = _connectedInputs.value.activeInputMode
+                )
+
+                val updatedProfile = current.copy(
+                    presetStyle = PresetStyle.CUSTOM,
+                    bindingsJson = PresetLibrary.serializeBindings(detectedNodes)
+                )
+                repository.saveProfile(updatedProfile)
+                _editingProfile.value = updatedProfile
+                _editingBindings.value = detectedNodes
+                _selectedNodeId.value = detectedNodes.firstOrNull()?.id
+                if (KeyMapperRuntimeBridge.activeProfile.value?.packageName == updatedProfile.packageName) {
+                    KeyMapperRuntimeBridge.setActiveProfile(updatedProfile)
+                }
+
+                _aiAutoMapState.value = AiAutoMapState.Success(
+                    count = detectedNodes.size,
+                    summary = "Mapped ${detectedNodes.size} buttons for $detectedGame"
+                )
+                _uiMessage.tryEmit("AI mapped ${detectedNodes.size} controls automatically!")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "AI HUD auto-mapping failed", e)
+                _aiAutoMapState.value = AiAutoMapState.Error(
+                    e.localizedMessage ?: "AI auto-mapping failed. Please try again."
+                )
+            }
+        }
+    }
+
     fun openKeymapEditor(packageName: String) {
         viewModelScope.launch {
             val profile = repository.getProfile(packageName) ?: return@launch
@@ -275,6 +365,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _editingBindings.value = bindings
             _selectedNodeId.value = bindings.firstOrNull()?.id
             _isCapturingKey.value = false
+            _aiAutoMapState.value = AiAutoMapState.Idle
+            _editorScreenshotBitmap.value = null
             _currentScreen.value = AppScreen.KeymapEditor(packageName)
         }
     }

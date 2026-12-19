@@ -1,5 +1,6 @@
 package com.example.service
 
+import com.example.data.ActiveInputMode
 import com.example.data.GameKeyProfile
 import com.example.data.KeyBindingNode
 import com.example.data.PresetLibrary
@@ -37,11 +38,20 @@ object KeyMapperRuntimeBridge {
     private val _foregroundPackage = MutableStateFlow<String?>(null)
     val foregroundPackage: StateFlow<String?> = _foregroundPackage.asStateFlow()
 
+    private val _activeInputMode = MutableStateFlow(ActiveInputMode.TV_REMOTE)
+    val activeInputMode: StateFlow<ActiveInputMode> = _activeInputMode.asStateFlow()
+
+    private val _externalKeyboardDetectedByEvent = MutableStateFlow(false)
+    val externalKeyboardDetectedByEvent: StateFlow<Boolean> = _externalKeyboardDetectedByEvent.asStateFlow()
+
     private val _isAimModeActive = MutableStateFlow(false)
     val isAimModeActive: StateFlow<Boolean> = _isAimModeActive.asStateFlow()
 
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
+
+    private val _isEditOverlayMode = MutableStateFlow(false)
+    val isEditOverlayMode: StateFlow<Boolean> = _isEditOverlayMode.asStateFlow()
 
     private val _showHudBadges = MutableStateFlow(true)
     val showHudBadges: StateFlow<Boolean> = _showHudBadges.asStateFlow()
@@ -52,7 +62,7 @@ object KeyMapperRuntimeBridge {
     private val _pressedKeyCodes = MutableStateFlow<Set<Int>>(emptySet())
     val pressedKeyCodes: StateFlow<Set<Int>> = _pressedKeyCodes.asStateFlow()
 
-    private val _lastKeyDiagnostic = MutableStateFlow("Waiting for key…")
+    private val _lastKeyDiagnostic = MutableStateFlow("Ready")
     val lastKeyDiagnostic: StateFlow<String> = _lastKeyDiagnostic.asStateFlow()
 
     private val _totalKeysMapped = MutableStateFlow(0)
@@ -65,10 +75,22 @@ object KeyMapperRuntimeBridge {
         _isServiceConnected.value = connected
     }
 
+    fun setActiveInputMode(mode: ActiveInputMode) {
+        _activeInputMode.value = mode
+    }
+
+    fun markExternalKeyboardDetected() {
+        _externalKeyboardDetectedByEvent.value = true
+        if (_activeInputMode.value == ActiveInputMode.TV_REMOTE) {
+            _activeInputMode.value = ActiveInputMode.KEYBOARD_MOUSE
+        }
+    }
+
     fun armGameForLaunch(profile: GameKeyProfile) {
         _armedPackageName.value = profile.packageName
         _armedTimestamp.value = System.currentTimeMillis()
         _showHudBadges.value = profile.showHudOverlay
+        _isEditOverlayMode.value = false
         setActiveProfile(profile)
         _lastKeyDiagnostic.value = "Armed: ${profile.gameName}"
     }
@@ -76,6 +98,7 @@ object KeyMapperRuntimeBridge {
     fun clearArmedGame() {
         _armedPackageName.value = null
         _armedTimestamp.value = 0L
+        _isEditOverlayMode.value = false
     }
 
     fun setActiveProfile(profile: GameKeyProfile?) {
@@ -91,6 +114,14 @@ object KeyMapperRuntimeBridge {
         _isPaused.value = false
     }
 
+    fun updateActiveBindingsInMemory(bindings: List<KeyBindingNode>) {
+        _activeBindings.value = bindings.filter { it.enabled }
+        val current = _activeProfile.value ?: return
+        _activeProfile.value = current.copy(
+            bindingsJson = PresetLibrary.serializeBindings(bindings)
+        )
+    }
+
     fun setForegroundPackage(pkg: String?) {
         _foregroundPackage.value = pkg
     }
@@ -101,6 +132,17 @@ object KeyMapperRuntimeBridge {
 
     fun togglePaused() {
         _isPaused.value = !_isPaused.value
+    }
+
+    fun setPaused(paused: Boolean) {
+        _isPaused.value = paused
+    }
+
+    fun setEditOverlayMode(enabled: Boolean) {
+        _isEditOverlayMode.value = enabled
+        if (enabled) {
+            _showHudBadges.value = true
+        }
     }
 
     fun toggleShowHudBadges() {

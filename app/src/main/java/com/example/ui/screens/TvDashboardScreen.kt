@@ -283,31 +283,35 @@ private fun HeroCommandBanner(
                 }
             }
 
-            // Connected Input Devices Strip
+            // Strict Single Active Input Mode Banner (Gamepad > Keyboard/Mouse > TV Remote)
+            val activeMode = connectedInputs.activeInputMode
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 InputStatusChip(
-                    icon = Icons.Default.Tv,
-                    label = "TV Remote",
-                    connected = connectedInputs.hasTvRemote
+                    icon = when (activeMode) {
+                        com.example.data.ActiveInputMode.GAMEPAD -> Icons.Default.Gamepad
+                        com.example.data.ActiveInputMode.KEYBOARD_MOUSE -> Icons.Default.Keyboard
+                        com.example.data.ActiveInputMode.TV_REMOTE -> Icons.Default.Tv
+                    },
+                    label = "ACTIVE: ${activeMode.label.uppercase()}",
+                    connected = true
                 )
-                InputStatusChip(
-                    icon = Icons.Default.Keyboard,
-                    label = "Keyboard",
-                    connected = connectedInputs.hasKeyboard
-                )
-                InputStatusChip(
-                    icon = Icons.Default.Mouse,
-                    label = "Mouse",
-                    connected = connectedInputs.hasMouse
-                )
-                InputStatusChip(
-                    icon = Icons.Default.Gamepad,
-                    label = "Gamepad",
-                    connected = connectedInputs.hasGamepad
+                Text(
+                    text = when (activeMode) {
+                        com.example.data.ActiveInputMode.GAMEPAD ->
+                            "TV Remote disabled for gameplay (Gamepad priority)"
+                        com.example.data.ActiveInputMode.KEYBOARD_MOUSE ->
+                            "TV Remote disabled for gameplay • Press ESC/SHOP to buy guns"
+                        com.example.data.ActiveInputMode.TV_REMOTE ->
+                            "No Keyboard/Mouse/Gamepad detected — using TV Remote"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

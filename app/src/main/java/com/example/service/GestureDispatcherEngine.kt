@@ -33,6 +33,7 @@ class GestureDispatcherEngine(
 
     private var activeDx = 0f
     private var activeDy = 0f
+    private var lastJoystickInputMs = 0L
     private var joystickLoopRunning = false
     private var isJoystickDispatchInFlight = false
     private var pendingJoystickRelease = false
@@ -40,7 +41,9 @@ class GestureDispatcherEngine(
     private val joystickTick = object : Runnable {
         override fun run() {
             val node = joystickHoldNode
-            if (node == null || (activeDx == 0f && activeDy == 0f)) {
+            val timedOut = lastJoystickInputMs > 0L &&
+                (System.currentTimeMillis() - lastJoystickInputMs) > STUCK_KEY_WATCHDOG_MS
+            if (node == null || (activeDx == 0f && activeDy == 0f) || timedOut) {
                 finishJoystickStroke()
                 return
             }
@@ -56,6 +59,7 @@ class GestureDispatcherEngine(
             releaseJoystick()
             return
         }
+        lastJoystickInputMs = System.currentTimeMillis()
         val wasInactive = joystickHoldNode == null || (activeDx == 0f && activeDy == 0f)
         joystickHoldNode = node
         activeDx = dx
@@ -329,6 +333,7 @@ class GestureDispatcherEngine(
 
     companion object {
         private const val TAG = "GestureDispatcher"
-        private const val HOLD_STEP_MS = 110L
+        private const val HOLD_STEP_MS = 105L
+        private const val STUCK_KEY_WATCHDOG_MS = 1400L
     }
 }

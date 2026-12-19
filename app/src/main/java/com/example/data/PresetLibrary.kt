@@ -38,11 +38,15 @@ object PresetLibrary {
             name.contains("shooter")
     }
 
-    fun defaultPresetForGame(packageName: String, gameName: String): PresetStyle {
-        return if (isFreeFireOrShooter(packageName, gameName)) {
-            PresetStyle.FREE_FIRE_PC_EMULATOR
-        } else {
-            PresetStyle.FREE_FIRE_PC_EMULATOR
+    fun defaultPresetForGame(
+        packageName: String,
+        gameName: String,
+        activeInputMode: ActiveInputMode = ActiveInputMode.KEYBOARD_MOUSE
+    ): PresetStyle {
+        return when (activeInputMode) {
+            ActiveInputMode.GAMEPAD -> PresetStyle.UNIVERSAL_SHOOTER
+            ActiveInputMode.TV_REMOTE -> PresetStyle.FREE_FIRE_TV_REMOTE
+            ActiveInputMode.KEYBOARD_MOUSE -> PresetStyle.FREE_FIRE_PC_EMULATOR
         }
     }
 
@@ -55,7 +59,9 @@ object PresetLibrary {
     }
 
     /**
-     * Calibrated for Free Fire's standard 16:9 landscape HUD (BlueStacks / LDPlayer PC Emulator style).
+     * Pixel-calibrated directly against real 16:9 Android TV Free Fire HUD screenshot.
+     * Note: KEYCODE_ENTER and KEYCODE_DPAD_CENTER are intentionally NOT mapped to Fire
+     * so clicking/confirming guns in CS Rank Shop and lobby menus is never hijacked.
      */
     fun freeFirePcEmulatorBindings(): List<KeyBindingNode> = listOf(
         KeyBindingNode(
@@ -71,50 +77,60 @@ object PresetLibrary {
             ),
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.JOYSTICK_4WAY,
-            xPercent = 0.14f,
-            yPercent = 0.74f,
-            radiusPercent = 0.095f,
+            xPercent = 0.16f,
+            yPercent = 0.72f,
+            radiusPercent = 0.088f,
             holdMode = true
         ),
         KeyBindingNode(
             id = "aim_lock",
-            actionLabel = "Mouse Aim Look",
+            actionLabel = "Aim Mode Toggle",
             keyCode = KeyEvent.KEYCODE_F1,
             keyDisplay = "F1 / CTRL",
             secondaryKeyCodes = listOf(KeyEvent.KEYCODE_CTRL_LEFT),
-            inputSource = InputSourceType.MOUSE,
+            inputSource = InputSourceType.KEYBOARD,
             type = MappingType.AIM_CROSSHAIR,
-            xPercent = 0.62f,
+            xPercent = 0.60f,
             yPercent = 0.48f,
-            radiusPercent = 0.06f
+            radiusPercent = 0.055f
         ),
         KeyBindingNode(
             id = "fire_primary",
             actionLabel = "Fire / Shoot",
-            keyCode = VirtualMouseCodes.MOUSE_LEFT,
-            keyDisplay = "LMB / K",
+            keyCode = KeyEvent.KEYCODE_K,
+            keyDisplay = "K / LMB",
             secondaryKeyCodes = listOf(
-                KeyEvent.KEYCODE_K,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER
+                VirtualMouseCodes.MOUSE_LEFT,
+                KeyEvent.KEYCODE_J
             ),
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
-            xPercent = 0.85f,
-            yPercent = 0.72f,
-            radiusPercent = 0.065f,
+            xPercent = 0.81f,
+            yPercent = 0.67f,
+            radiusPercent = 0.068f,
+            holdMode = true
+        ),
+        KeyBindingNode(
+            id = "fire_left",
+            actionLabel = "Left Fire",
+            keyCode = KeyEvent.KEYCODE_U,
+            keyDisplay = "U",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.07f,
+            yPercent = 0.49f,
             holdMode = true
         ),
         KeyBindingNode(
             id = "scope_ads",
             actionLabel = "Scope / ADS",
-            keyCode = VirtualMouseCodes.MOUSE_RIGHT,
-            keyDisplay = "RMB / L",
-            secondaryKeyCodes = listOf(KeyEvent.KEYCODE_L),
+            keyCode = KeyEvent.KEYCODE_L,
+            keyDisplay = "L / RMB",
+            secondaryKeyCodes = listOf(VirtualMouseCodes.MOUSE_RIGHT),
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
-            xPercent = 0.92f,
-            yPercent = 0.48f,
+            xPercent = 0.94f,
+            yPercent = 0.49f,
             radiusPercent = 0.05f,
             holdMode = false
         ),
@@ -126,17 +142,7 @@ object PresetLibrary {
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
             xPercent = 0.94f,
-            yPercent = 0.61f
-        ),
-        KeyBindingNode(
-            id = "crouch",
-            actionLabel = "Crouch",
-            keyCode = KeyEvent.KEYCODE_C,
-            keyDisplay = "C",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.88f,
-            yPercent = 0.88f
+            yPercent = 0.69f
         ),
         KeyBindingNode(
             id = "prone",
@@ -145,28 +151,18 @@ object PresetLibrary {
             keyDisplay = "Z",
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
+            xPercent = 0.86f,
+            yPercent = 0.86f
+        ),
+        KeyBindingNode(
+            id = "crouch",
+            actionLabel = "Crouch",
+            keyCode = KeyEvent.KEYCODE_C,
+            keyDisplay = "C",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
             xPercent = 0.95f,
-            yPercent = 0.88f
-        ),
-        KeyBindingNode(
-            id = "reload",
-            actionLabel = "Reload",
-            keyCode = KeyEvent.KEYCODE_R,
-            keyDisplay = "R",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.79f,
-            yPercent = 0.13f
-        ),
-        KeyBindingNode(
-            id = "loot_interact",
-            actionLabel = "Loot / Use / Drive",
-            keyCode = KeyEvent.KEYCODE_F,
-            keyDisplay = "F",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.68f,
-            yPercent = 0.44f
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "gloo_wall",
@@ -175,8 +171,8 @@ object PresetLibrary {
             keyDisplay = "G",
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
-            xPercent = 0.19f,
-            yPercent = 0.88f
+            xPercent = 0.67f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "medkit",
@@ -185,58 +181,8 @@ object PresetLibrary {
             keyDisplay = "4",
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
-            xPercent = 0.26f,
-            yPercent = 0.88f
-        ),
-        KeyBindingNode(
-            id = "sprint",
-            actionLabel = "Sprint Lock",
-            keyCode = KeyEvent.KEYCODE_SHIFT_LEFT,
-            keyDisplay = "SHIFT",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.13f,
-            yPercent = 0.46f
-        ),
-        KeyBindingNode(
-            id = "weapon_1",
-            actionLabel = "Weapon 1",
-            keyCode = KeyEvent.KEYCODE_1,
-            keyDisplay = "1",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.84f,
-            yPercent = 0.12f
-        ),
-        KeyBindingNode(
-            id = "weapon_2",
-            actionLabel = "Weapon 2",
-            keyCode = KeyEvent.KEYCODE_2,
-            keyDisplay = "2",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.90f,
-            yPercent = 0.12f
-        ),
-        KeyBindingNode(
-            id = "weapon_3",
-            actionLabel = "Melee / Fist",
-            keyCode = KeyEvent.KEYCODE_3,
-            keyDisplay = "3",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.96f,
-            yPercent = 0.12f
-        ),
-        KeyBindingNode(
-            id = "quick_switch",
-            actionLabel = "Quick Switch",
-            keyCode = KeyEvent.KEYCODE_Q,
-            keyDisplay = "Q",
-            inputSource = InputSourceType.KEYBOARD,
-            type = MappingType.TAP,
-            xPercent = 0.73f,
-            yPercent = 0.14f
+            xPercent = 0.24f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "backpack",
@@ -246,7 +192,77 @@ object PresetLibrary {
             inputSource = InputSourceType.KEYBOARD,
             type = MappingType.TAP,
             xPercent = 0.08f,
-            yPercent = 0.66f
+            yPercent = 0.86f
+        ),
+        KeyBindingNode(
+            id = "sprint",
+            actionLabel = "Sprint Lock",
+            keyCode = KeyEvent.KEYCODE_SHIFT_LEFT,
+            keyDisplay = "SHIFT",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.17f,
+            yPercent = 0.44f
+        ),
+        KeyBindingNode(
+            id = "reload",
+            actionLabel = "Reload",
+            keyCode = KeyEvent.KEYCODE_R,
+            keyDisplay = "R",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.85f,
+            yPercent = 0.08f
+        ),
+        KeyBindingNode(
+            id = "loot_interact",
+            actionLabel = "Loot / Use / Drive",
+            keyCode = KeyEvent.KEYCODE_F,
+            keyDisplay = "F",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.68f,
+            yPercent = 0.39f
+        ),
+        KeyBindingNode(
+            id = "weapon_1",
+            actionLabel = "Weapon 1",
+            keyCode = KeyEvent.KEYCODE_1,
+            keyDisplay = "1",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.81f,
+            yPercent = 0.18f
+        ),
+        KeyBindingNode(
+            id = "weapon_2",
+            actionLabel = "Weapon 2",
+            keyCode = KeyEvent.KEYCODE_2,
+            keyDisplay = "2",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.88f,
+            yPercent = 0.18f
+        ),
+        KeyBindingNode(
+            id = "weapon_3",
+            actionLabel = "Melee / Fist",
+            keyCode = KeyEvent.KEYCODE_3,
+            keyDisplay = "3",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.94f,
+            yPercent = 0.18f
+        ),
+        KeyBindingNode(
+            id = "revive_help",
+            actionLabel = "Revive / Heal Help",
+            keyCode = KeyEvent.KEYCODE_X,
+            keyDisplay = "X",
+            inputSource = InputSourceType.KEYBOARD,
+            type = MappingType.TAP,
+            xPercent = 0.53f,
+            yPercent = 0.57f
         ),
         KeyBindingNode(
             id = "minimap",
@@ -264,13 +280,13 @@ object PresetLibrary {
         freeFirePcEmulatorBindings() + listOf(
             KeyBindingNode(
                 id = "active_skill",
-                actionLabel = "Active Skill (Alok/Tatsuya)",
+                actionLabel = "Active Skill",
                 keyCode = KeyEvent.KEYCODE_E,
                 keyDisplay = "E",
                 inputSource = InputSourceType.KEYBOARD,
                 type = MappingType.TAP,
-                xPercent = 0.74f,
-                yPercent = 0.78f
+                xPercent = 0.72f,
+                yPercent = 0.74f
             ),
             KeyBindingNode(
                 id = "fast_gloo_macro",
@@ -279,30 +295,20 @@ object PresetLibrary {
                 keyDisplay = "V",
                 inputSource = InputSourceType.KEYBOARD,
                 type = MappingType.SWIPE_MACRO,
-                xPercent = 0.19f,
-                yPercent = 0.88f,
-                swipeEndXPercent = 0.85f,
-                swipeEndYPercent = 0.76f
+                xPercent = 0.67f,
+                yPercent = 0.86f,
+                swipeEndXPercent = 0.81f,
+                swipeEndYPercent = 0.67f
             ),
             KeyBindingNode(
-                id = "revive_help",
-                actionLabel = "Revive / Help",
-                keyCode = KeyEvent.KEYCODE_X,
-                keyDisplay = "X",
+                id = "quick_switch",
+                actionLabel = "Quick Switch",
+                keyCode = KeyEvent.KEYCODE_Q,
+                keyDisplay = "Q",
                 inputSource = InputSourceType.KEYBOARD,
                 type = MappingType.TAP,
-                xPercent = 0.64f,
-                yPercent = 0.64f
-            ),
-            KeyBindingNode(
-                id = "emote",
-                actionLabel = "Emote Wheel",
-                keyCode = KeyEvent.KEYCODE_B,
-                keyDisplay = "B",
-                inputSource = InputSourceType.KEYBOARD,
-                type = MappingType.TAP,
-                xPercent = 0.56f,
-                yPercent = 0.13f
+                xPercent = 0.75f,
+                yPercent = 0.18f
             )
         )
 
@@ -320,9 +326,9 @@ object PresetLibrary {
             ),
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.JOYSTICK_4WAY,
-            xPercent = 0.14f,
-            yPercent = 0.74f,
-            radiusPercent = 0.095f,
+            xPercent = 0.16f,
+            yPercent = 0.72f,
+            radiusPercent = 0.088f,
             holdMode = true
         ),
         KeyBindingNode(
@@ -332,9 +338,9 @@ object PresetLibrary {
             keyDisplay = "OK",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.85f,
-            yPercent = 0.72f,
-            radiusPercent = 0.065f,
+            xPercent = 0.81f,
+            yPercent = 0.67f,
+            radiusPercent = 0.068f,
             holdMode = true
         ),
         KeyBindingNode(
@@ -344,8 +350,8 @@ object PresetLibrary {
             keyDisplay = "PLAY",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.92f,
-            yPercent = 0.48f
+            xPercent = 0.94f,
+            yPercent = 0.49f
         ),
         KeyBindingNode(
             id = "tv_jump_ch_up",
@@ -355,7 +361,7 @@ object PresetLibrary {
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
             xPercent = 0.94f,
-            yPercent = 0.61f
+            yPercent = 0.69f
         ),
         KeyBindingNode(
             id = "tv_crouch_ch_down",
@@ -364,8 +370,8 @@ object PresetLibrary {
             keyDisplay = "CH-",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.88f,
-            yPercent = 0.88f
+            xPercent = 0.95f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "tv_gloo_ff",
@@ -374,8 +380,8 @@ object PresetLibrary {
             keyDisplay = "FF",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.19f,
-            yPercent = 0.88f
+            xPercent = 0.67f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "tv_reload_rew",
@@ -384,18 +390,18 @@ object PresetLibrary {
             keyDisplay = "REW",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.79f,
-            yPercent = 0.13f
+            xPercent = 0.85f,
+            yPercent = 0.08f
         ),
         KeyBindingNode(
-            id = "tv_loot_menu",
-            actionLabel = "Loot / Medkit",
+            id = "tv_medkit_menu",
+            actionLabel = "Medkit / Heal",
             keyCode = KeyEvent.KEYCODE_MENU,
             keyDisplay = "MENU",
             inputSource = InputSourceType.TV_REMOTE,
             type = MappingType.TAP,
-            xPercent = 0.68f,
-            yPercent = 0.44f
+            xPercent = 0.24f,
+            yPercent = 0.86f
         )
     )
 
@@ -413,9 +419,9 @@ object PresetLibrary {
             ),
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.JOYSTICK_4WAY,
-            xPercent = 0.14f,
-            yPercent = 0.74f,
-            radiusPercent = 0.095f,
+            xPercent = 0.16f,
+            yPercent = 0.72f,
+            radiusPercent = 0.088f,
             holdMode = true
         ),
         KeyBindingNode(
@@ -425,9 +431,9 @@ object PresetLibrary {
             keyDisplay = "R2",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.85f,
-            yPercent = 0.72f,
-            radiusPercent = 0.065f,
+            xPercent = 0.81f,
+            yPercent = 0.67f,
+            radiusPercent = 0.068f,
             holdMode = true
         ),
         KeyBindingNode(
@@ -437,8 +443,8 @@ object PresetLibrary {
             keyDisplay = "L2",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.92f,
-            yPercent = 0.48f
+            xPercent = 0.94f,
+            yPercent = 0.49f
         ),
         KeyBindingNode(
             id = "gp_jump",
@@ -448,7 +454,7 @@ object PresetLibrary {
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
             xPercent = 0.94f,
-            yPercent = 0.61f
+            yPercent = 0.69f
         ),
         KeyBindingNode(
             id = "gp_crouch",
@@ -457,8 +463,8 @@ object PresetLibrary {
             keyDisplay = "BTN B",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.88f,
-            yPercent = 0.88f
+            xPercent = 0.95f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "gp_reload",
@@ -467,18 +473,18 @@ object PresetLibrary {
             keyDisplay = "BTN X",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.79f,
-            yPercent = 0.13f
+            xPercent = 0.85f,
+            yPercent = 0.08f
         ),
         KeyBindingNode(
-            id = "gp_loot",
-            actionLabel = "Loot / Switch (Y)",
+            id = "gp_prone",
+            actionLabel = "Prone (Y)",
             keyCode = KeyEvent.KEYCODE_BUTTON_Y,
             keyDisplay = "BTN Y",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.68f,
-            yPercent = 0.44f
+            xPercent = 0.86f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "gp_gloo",
@@ -487,8 +493,8 @@ object PresetLibrary {
             keyDisplay = "L1",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.19f,
-            yPercent = 0.88f
+            xPercent = 0.67f,
+            yPercent = 0.86f
         ),
         KeyBindingNode(
             id = "gp_medkit",
@@ -497,8 +503,8 @@ object PresetLibrary {
             keyDisplay = "R1",
             inputSource = InputSourceType.GAMEPAD,
             type = MappingType.TAP,
-            xPercent = 0.26f,
-            yPercent = 0.88f
+            xPercent = 0.24f,
+            yPercent = 0.86f
         )
     )
 }

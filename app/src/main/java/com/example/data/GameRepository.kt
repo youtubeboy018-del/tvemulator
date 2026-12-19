@@ -16,7 +16,11 @@ class GameRepository(
         val existing = dao.getProfileByPackage(app.packageName)
         if (existing != null) return existing
 
-        val preset = PresetLibrary.defaultPresetForGame(app.packageName, app.label)
+        val preset = PresetLibrary.defaultPresetForGame(
+            app.packageName,
+            app.label,
+            com.example.service.KeyMapperRuntimeBridge.activeInputMode.value
+        )
         val bindings = PresetLibrary.createBindingsForPreset(preset)
         val profile = GameKeyProfile(
             packageName = app.packageName,

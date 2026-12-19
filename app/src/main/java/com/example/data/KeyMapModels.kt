@@ -92,13 +92,27 @@ data class InstalledAppInfo(
     val isAlreadyAdded: Boolean = false
 )
 
+enum class ActiveInputMode(val label: String, val shortLabel: String) {
+    GAMEPAD("Gamepad Active", "PAD"),
+    KEYBOARD_MOUSE("Keyboard & Mouse Active", "KB/M"),
+    TV_REMOTE("TV Remote Active", "REMOTE")
+}
+
 data class ConnectedInputSummary(
     val hasKeyboard: Boolean = false,
     val hasMouse: Boolean = false,
     val hasGamepad: Boolean = false,
     val hasTvRemote: Boolean = true,
+    val detectedExternalByEvent: Boolean = false,
     val deviceNames: List<String> = emptyList()
-)
+) {
+    val activeInputMode: ActiveInputMode
+        get() = when {
+            hasGamepad -> ActiveInputMode.GAMEPAD
+            hasKeyboard || hasMouse || detectedExternalByEvent -> ActiveInputMode.KEYBOARD_MOUSE
+            else -> ActiveInputMode.TV_REMOTE
+        }
+}
 
 object KeyCodeTranslator {
 

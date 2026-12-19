@@ -26,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ai.configureAppCheck
 import com.example.ui.AppScreen
 import com.example.ui.MainViewModel
 import com.example.ui.components.TvActionButton
@@ -42,6 +43,8 @@ import com.example.ui.theme.TextSecondary
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent BEFORE Compose UI / ViewModels.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             FireKeyTheme {
@@ -73,6 +76,8 @@ fun FireKeyTvApp(
     val editingBindings by viewModel.editingBindings.collectAsStateWithLifecycle()
     val selectedNodeId by viewModel.selectedNodeId.collectAsStateWithLifecycle()
     val isCapturingKey by viewModel.isCapturingKey.collectAsStateWithLifecycle()
+    val aiAutoMapState by viewModel.aiAutoMapState.collectAsStateWithLifecycle()
+    val editorScreenshotBitmap by viewModel.editorScreenshotBitmap.collectAsStateWithLifecycle()
 
     val engineActive = isServiceConnected || isAccessibilityEnabled
 
@@ -136,6 +141,10 @@ fun FireKeyTvApp(
                             bindings = editingBindings,
                             selectedNodeId = selectedNodeId,
                             isCapturingKey = isCapturingKey,
+                            aiAutoMapState = aiAutoMapState,
+                            backgroundScreenshot = editorScreenshotBitmap,
+                            onAutoMapScreenshotUri = { uri -> viewModel.autoMapFromScreenshotUri(uri) },
+                            onDismissAiState = viewModel::clearAiAutoMapState,
                             onSelectNode = viewModel::selectNode,
                             onMoveNodeDelta = viewModel::moveSelectedNode,
                             onDragNodePosition = viewModel::setNodePosition,
